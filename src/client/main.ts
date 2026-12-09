@@ -1,7 +1,7 @@
 import { api, ApiError } from "./api";
 import { mountConvert, type ConvertHost } from "./convert";
 import { fileName, safeUrl } from "./html";
-import type { AppState, Bootstrap, PublicGif, SearchHit, TrendingPayload } from "./model";
+import type { AppState, Bootstrap, PublicGif, SearchHit, SubmissionItem, TrendingPayload } from "./model";
 import { parseRoute } from "./route";
 import { blockedCategory, documentTitle, renderApp } from "./view";
 
@@ -41,6 +41,8 @@ const state: AppState = {
   trendingKey: "",
   trendingStatus: "idle",
   trendingError: "",
+  submissions: [],
+  submissionStatus: "idle",
 };
 
 let listObserver: IntersectionObserver | null = null;
@@ -131,8 +133,10 @@ function afterPaint(): void {
   }
   if (state.route.name === "detail" && state.detailKey !== state.route.id) void loadDetail();
   if (isTownHome() && state.trendingKey !== trendingDesired()) void loadTrending();
+  if (state.route.name === "admin" && state.token && state.submissionStatus === "idle") void loadSubmissions();
   observeMore();
   bindFrames();
+  loadReviewImages();
 }
 
 function observeMore(): void {
@@ -325,6 +329,32 @@ async function loadMoreSearch(): Promise<void> {
     state.searchStatus = "ready";
     toast(messageOf(error));
   }
+}
+
+function loadReviewImages(): void {
+  if (!state.token) return;
+  document.querySelectorAll<HTMLImageElement>("img.js-review").forEach((image) => {
+    const id = image.dataset.id;
+    if (!id || image.src.startsWith("blob:")) return;
+    void fetch(`/api/submissions/${id}/media`, { headers: { authorization: `Bearer ${state.token}` } })
+      .then((response) => (response.ok ? response.blob() : null))
+      .then((blob) => {
+        if (blob) image.src = URL.createObjectURL(blob);
+      })
+      .catch(() => undefined);
+  });
+}
+
+async function loadSubmissions(): Promise<void> {
+  state.submissionStatus = "loading";
+  try {
+    const data = await api<{ submissions: SubmissionItem[] }>("/api/submissions", state.token);
+    state.submissions = data.submissions;
+    state.submissionStatus = "ready";
+  } catch {
+    state.submissionStatus = "error";
+  }
+  if (state.route.name === "admin") paint("keep");
 }
 
 async function loadTrending(): Promise<void> {
@@ -552,12 +582,16 @@ function onClick(event: Event): void {
   }
   if (action === "admin-logout") {
     state.token = "";
+    state.submissions = [];
+    state.submissionStatus = "idle";
     storageSet(sessionStorage, "gifbox.admin", "");
     toast("已锁上");
     paint("keep");
   }
   if (action === "toggle-guest") void toggleGuest();
   if (action === "refresh-trending") void refreshTrendingNow();
+  if (action === "approve-submission") void decideSubmission(button.dataset.id ?? "", "approve");
+  if (action === "reject-submission") void decideSubmission(button.dataset.id ?? "", "reject");
   if (action === "convert-pick") {
     document.querySelector<HTMLInputElement>("#video-file")?.click();
   }
@@ -584,6 +618,7 @@ function onSubmit(event: Event): void {
     paint("keep");
   }
   if (action === "admin-login") void adminLogin(form);
+  if (action === "submit-gif") void submitGif(form);
   if (action === "rename") void renameCategory(form);
   if (action === "save-remote") void saveRemote(form);
   if (action === "save-recat") void saveRecat(form);
@@ -602,7 +637,55 @@ async function adminLogin(form: HTMLFormElement): Promise<void> {
     await api("/api/admin/session", token, { method: "POST" });
     state.token = token;
     storageSet(sessionStorage, "gifbox.admin", token);
+    state.submissionStatus = "idle";
     toast("已解锁管理");
+    paint("keep");
+  } catch (error) {
+    toast(messageOf(error));
+  }
+}
+
+async function submitGif(form: HTMLFormElement): Promise<void> {
+  const data = new FormData(form);
+  const file = data.get("file");
+  const remote = String(data.get("remoteUrl") ?? "").trim();
+  if (!(file instanceof File && file.size > 0) && !remote) {
+    toast("要上传 GIF，或贴一个链接");
+    return;
+  }
+  try {
+    await api("/api/submissions", "", { method: "POST", body: data });
+    toast("已送去审核，通过后才会公开");
+    form.reset();
+  } catch (error) {
+    toast(messageOf(error));
+  }
+}
+
+async function decideSubmission(id: string, kind: "approve" | "reject"): Promise<void> {
+  try {
+    await api(`/api/submissions/${id}/${kind}`, state.token, { method: "POST" });
+    toast(kind === "approve" ? "已通过，进了收藏库" : "已拒绝，上传的文件已删掉");
+    state.submissionStatus = "idle";
+    state.libraryKey = "";
+    paint("keep");
+  } catch (error) {
+    toast(messageOf(error));
+  }
+}
+
+async function recatSubmission(id: string, categoryId: string): Promise<void> {
+  try {
+    await api(`/api/submissions/${id}`, state.token, { method: "PATCH", body: JSON.stringify({ categoryId }) });
+    const item = state.submissions.find((entry) => entry.id === id);
+    const category = state.bootstrap?.categories.find((entry) => entry.id === categoryId);
+    if (item && category) {
+      item.categoryId = category.id;
+      item.categorySlug = category.slug;
+      item.categoryName = category.name;
+      item.sensitive = category.sensitive;
+    }
+    toast("分类已改");
     paint("keep");
   } catch (error) {
     toast(messageOf(error));
@@ -753,6 +836,11 @@ function hostLimits() {
 document.addEventListener("click", onClick);
 document.addEventListener("submit", onSubmit);
 document.addEventListener("input", onInput);
+document.addEventListener("change", (event) => {
+  const select = event.target;
+  if (!(select instanceof HTMLSelectElement) || select.dataset.action !== "review-category") return;
+  void recatSubmission(select.dataset.id ?? "", select.value);
+});
 window.addEventListener("popstate", () => {
   state.route = parseRoute(location.pathname);
   state.modal = null;

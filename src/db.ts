@@ -26,6 +26,8 @@ export type GifRow = {
   bytes: number | null;
   rating: string | null;
   created_at: string;
+  author_name: string;
+  submitted: number;
   slug: string;
   category_name: string;
   sensitive: number;
@@ -35,7 +37,7 @@ export type GifRow = {
 const GIF_SELECT = `
   SELECT g.id, g.title, g.tags, g.category_id, g.source, g.provider, g.provider_id,
          g.remote_url, g.preview_url, g.poster_url, g.page_url, g.width, g.height,
-         g.bytes, g.rating, g.created_at, c.slug, c.name AS category_name,
+         g.bytes, g.rating, g.created_at, g.author_name, g.submitted, c.slug, c.name AS category_name,
          c.sensitive, c.blurb
   FROM gifs g
   JOIN categories c ON c.id = g.category_id
@@ -125,6 +127,8 @@ export type NewGif = {
   bytes: number;
   rating: string;
   createdAt: string;
+  authorName?: string;
+  submitted?: number;
 };
 
 export async function insertGif(db: D1Database, gif: NewGif): Promise<void> {
@@ -132,8 +136,9 @@ export async function insertGif(db: D1Database, gif: NewGif): Promise<void> {
     .prepare(
       `INSERT INTO gifs (
         id, title, tags, category_id, source, provider, provider_id,
-        remote_url, preview_url, poster_url, page_url, width, height, bytes, rating, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        remote_url, preview_url, poster_url, page_url, width, height, bytes, rating, created_at,
+        author_name, submitted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       gif.id,
@@ -152,6 +157,8 @@ export async function insertGif(db: D1Database, gif: NewGif): Promise<void> {
       gif.bytes,
       gif.rating,
       gif.createdAt,
+      gif.authorName ?? "",
+      gif.submitted ?? 0,
     )
     .run();
 }
@@ -163,6 +170,117 @@ export async function moveGif(db: D1Database, id: string, categoryId: string): P
 
 export async function deleteGif(db: D1Database, id: string): Promise<boolean> {
   const result = await db.prepare("DELETE FROM gifs WHERE id = ?").bind(id).run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export type SubmissionRow = {
+  id: string;
+  title: string;
+  tags: string;
+  category_id: string;
+  author_name: string;
+  source: "remote" | "upload";
+  remote_url: string | null;
+  preview_url: string | null;
+  poster_url: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+  slug: string;
+  category_name: string;
+  sensitive: number;
+};
+
+const SUBMISSION_SELECT = `
+  SELECT s.id, s.title, s.tags, s.category_id, s.author_name, s.source, s.remote_url,
+         s.preview_url, s.poster_url, s.width, s.height, s.bytes, s.status, s.created_at,
+         c.slug, c.name AS category_name, c.sensitive
+  FROM submissions s
+  JOIN categories c ON c.id = s.category_id
+`;
+
+export async function countRecentSubmissions(db: D1Database, ipHash: string, since: string): Promise<number> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM submissions WHERE ip_hash = ? AND created_at >= ?")
+    .bind(ipHash, since)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+export async function countPendingSubmissions(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'pending'").first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+export async function insertSubmission(
+  db: D1Database,
+  row: {
+    id: string;
+    title: string;
+    tags: string;
+    categoryId: string;
+    authorName: string;
+    source: "remote" | "upload";
+    remoteUrl: string | null;
+    previewUrl: string | null;
+    posterUrl: string | null;
+    width: number;
+    height: number;
+    bytes: number;
+    ipHash: string;
+    createdAt: string;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO submissions (
+        id, title, tags, category_id, author_name, source, remote_url, preview_url, poster_url,
+        width, height, bytes, status, ip_hash, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.title,
+      row.tags,
+      row.categoryId,
+      row.authorName,
+      row.source,
+      row.remoteUrl,
+      row.previewUrl,
+      row.posterUrl,
+      row.width,
+      row.height,
+      row.bytes,
+      row.ipHash,
+      row.createdAt,
+    )
+    .run();
+}
+
+export async function listPendingSubmissions(db: D1Database): Promise<SubmissionRow[]> {
+  const result = await db.prepare(`${SUBMISSION_SELECT} WHERE s.status = 'pending' ORDER BY s.created_at ASC`).all<SubmissionRow>();
+  return result.results ?? [];
+}
+
+export async function getSubmission(db: D1Database, id: string): Promise<SubmissionRow | null> {
+  return db.prepare(`${SUBMISSION_SELECT} WHERE s.id = ?`).bind(id).first<SubmissionRow>();
+}
+
+export async function setSubmissionCategory(db: D1Database, id: string, categoryId: string): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE submissions SET category_id = ? WHERE id = ? AND status = 'pending'")
+    .bind(categoryId, id)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function markSubmission(db: D1Database, id: string, status: "approved" | "rejected", reviewedAt: string): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE submissions SET status = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'")
+    .bind(status, reviewedAt, id)
+    .run();
   return (result.meta.changes ?? 0) > 0;
 }
 

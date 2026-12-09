@@ -21,6 +21,25 @@ import { presentCategory, presentGif } from "./present";
 import { runSearch, SearchError } from "./search";
 import { isDay, readPublicTrending, refreshTrending } from "./trending";
 import {
+  assertPublicGifUrl,
+  clientIp,
+  hashIp,
+  honeypotTripped,
+  pendingFull,
+  rateLimited,
+  submissionBlobKey,
+  submissionPosterKey,
+} from "./submissions";
+import {
+  countPendingSubmissions,
+  countRecentSubmissions,
+  getSubmission,
+  insertSubmission,
+  listPendingSubmissions,
+  markSubmission,
+  setSubmissionCategory,
+} from "./db";
+import {
   cleanBlurb,
   cleanDimension,
   cleanHttpUrl,
@@ -232,6 +251,10 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json({ category: row ? presentCategory(row) : null });
   }
 
+  if (path === "/api/submissions" || path.startsWith("/api/submissions/")) {
+    return submissionResponse(request, env, method, path);
+  }
+
   if (method === "GET" && path === "/api/search") {
     return searchResponse(request, env, ctx, url);
   }
@@ -331,6 +354,276 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   }
 
   return json({ error: "not_found", message: "没有这个接口。" }, 404);
+}
+
+function presentSubmission(row: Awaited<ReturnType<typeof getSubmission>>) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    tags: row.tags,
+    categoryId: row.category_id,
+    categorySlug: row.slug,
+    categoryName: row.category_name,
+    sensitive: row.sensitive === 1,
+    authorName: row.author_name,
+    source: row.source,
+    remoteUrl: row.source === "remote" ? row.remote_url || "" : "",
+    width: row.width ?? 0,
+    height: row.height ?? 0,
+    bytes: row.bytes ?? 0,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+async function submissionResponse(request: Request, env: Env, method: string, path: string): Promise<Response> {
+  if (method === "GET" && path === "/api/submissions") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    const rows = await listPendingSubmissions(env.DB);
+    return json({
+      submissions: rows.map((row) => presentSubmission(row)),
+      pendingCount: rows.length,
+      pendingLimit: LIMITS.pendingSubmissions,
+    });
+  }
+
+  const media = path.match(/^\/api\/submissions\/([0-9a-f-]{36})\/media$/);
+  if (media && method === "GET") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    const row = await getSubmission(env.DB, media[1]);
+    if (!row || row.source !== "upload" || row.status !== "pending") return json({ error: "missing", message: "没有这件待审稿。" }, 404);
+    return readBlob(env, submissionBlobKey(row.id));
+  }
+
+  const one = path.match(/^\/api\/submissions\/([0-9a-f-]{36})$/);
+  if (one && method === "PATCH") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    const body = objectBody(await readJson(request));
+    const category = await getCategory(env.DB, cleanId(String(body.categoryId ?? ""), "分类"));
+    if (!category) throw new HttpError(400, "没有这个分类");
+    const updated = await setSubmissionCategory(env.DB, one[1], category.id);
+    if (!updated) return json({ error: "missing", message: "没有这件待审稿。" }, 404);
+    const row = await getSubmission(env.DB, one[1]);
+    return json({ submission: presentSubmission(row) });
+  }
+  const approve = path.match(/^\/api\/submissions\/([0-9a-f-]{36})\/approve$/);
+  if (approve && method === "POST") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    return approveSubmission(env, approve[1]);
+  }
+  const reject = path.match(/^\/api\/submissions\/([0-9a-f-]{36})\/reject$/);
+  if (reject && method === "POST") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    return rejectSubmission(env, reject[1]);
+  }
+
+  if (method === "POST" && path === "/api/submissions") return acceptSubmission(request, env);
+  return json({ error: "not_found", message: "没有这个接口。" }, 404);
+}
+
+async function acceptSubmission(request: Request, env: Env): Promise<Response> {
+  const type = request.headers.get("content-type") ?? "";
+  let title: unknown = "";
+  let tags: unknown = "";
+  let categoryId = "";
+  let author: unknown = "";
+  let honeypot: unknown = "";
+  let remoteUrl = "";
+  let width = 0;
+  let height = 0;
+  let file: File | null = null;
+  let poster: File | null = null;
+  if (type.includes("multipart/form-data")) {
+    const declared = Number(request.headers.get("content-length") || 0);
+    if (declared > LIMITS.gifBytes + LIMITS.posterBytes + 100_000) throw new HttpError(413, "上传超过大小限制");
+    const form = await request.formData();
+    honeypot = form.get("company");
+    title = form.get("title");
+    tags = form.get("tags");
+    categoryId = String(form.get("categoryId") ?? "");
+    author = form.get("authorName");
+    remoteUrl = String(form.get("remoteUrl") ?? "");
+    width = cleanDimension(form.get("width"));
+    height = cleanDimension(form.get("height"));
+    const uploaded = form.get("file");
+    if (uploaded instanceof File && uploaded.size > 0) file = uploaded;
+    const posterFile = form.get("poster");
+    if (posterFile instanceof File && posterFile.size > 0) poster = posterFile;
+  } else {
+    const body = objectBody(await readJson(request));
+    honeypot = body.company;
+    title = body.title;
+    tags = body.tags;
+    categoryId = String(body.categoryId ?? "");
+    author = body.authorName;
+    remoteUrl = typeof body.remoteUrl === "string" ? body.remoteUrl : "";
+    width = cleanDimension(body.width);
+    height = cleanDimension(body.height);
+  }
+  if (honeypotTripped(honeypot)) return json({ ok: true, accepted: false }, 200);
+
+  const ipHash = await hashIp(clientIp(request));
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  if (rateLimited(await countRecentSubmissions(env.DB, ipHash, since))) {
+    return json({ error: "rate", message: "这个小时的投稿已经够多了，过会儿再来。" }, 429);
+  }
+  if (pendingFull(await countPendingSubmissions(env.DB))) {
+    return json({ error: "full", message: "待审核的稿子满了，等管理员看完再投。" }, 429);
+  }
+  const category = await getCategory(env.DB, cleanId(categoryId, "分类"));
+  if (!category) throw new HttpError(400, "没有这个分类");
+  const authorName = cleanText(author, 24) || "匿名镇民";
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+
+  if (file) {
+    if (file.size > LIMITS.gifBytes) throw new HttpError(413, "GIF 超过 8 MB");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength > LIMITS.gifBytes) throw new HttpError(413, "GIF 超过 8 MB");
+    if (sniffImage(bytes) !== "gif") throw new HttpError(400, "请上传 GIF 文件");
+    let posterBytes: Uint8Array | null = null;
+    if (poster) {
+      if (poster.size > LIMITS.posterBytes) throw new HttpError(413, "预览图超过 400 KB");
+      posterBytes = new Uint8Array(await poster.arrayBuffer());
+      if (!sniffImage(posterBytes)) throw new HttpError(400, "预览图需要是 GIF、JPEG 或 PNG");
+    }
+    await env.GIF_BLOBS.put(submissionBlobKey(id), bytes);
+    if (posterBytes) await env.GIF_BLOBS.put(submissionPosterKey(id), posterBytes);
+    try {
+      await insertSubmission(env.DB, {
+        id,
+        title: cleanTitle(title),
+        tags: cleanTags(tags),
+        categoryId: category.id,
+        authorName,
+        source: "upload",
+        remoteUrl: null,
+        previewUrl: null,
+        posterUrl: posterBytes ? submissionPosterKey(id) : null,
+        width,
+        height,
+        bytes: bytes.byteLength,
+        ipHash,
+        createdAt,
+      });
+    } catch (error) {
+      await env.GIF_BLOBS.delete(submissionBlobKey(id));
+      await env.GIF_BLOBS.delete(submissionPosterKey(id));
+      throw error;
+    }
+    return json({ ok: true, accepted: true, id }, 201);
+  }
+
+  if (remoteUrl.trim()) {
+    let finalUrl = "";
+    try {
+      finalUrl = await assertPublicGifUrl(remoteUrl.trim());
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "链接不对");
+    }
+    await insertSubmission(env.DB, {
+      id,
+      title: cleanTitle(title),
+      tags: cleanTags(tags),
+      categoryId: category.id,
+      authorName,
+      source: "remote",
+      remoteUrl: finalUrl,
+      previewUrl: finalUrl,
+      posterUrl: null,
+      width,
+      height,
+      bytes: 0,
+      ipHash,
+      createdAt,
+    });
+    return json({ ok: true, accepted: true, id }, 201);
+  }
+  throw new HttpError(400, "需要上传 GIF，或贴一个 https 的 GIF 链接。");
+}
+
+async function approveSubmission(env: Env, id: string): Promise<Response> {
+  const row = await getSubmission(env.DB, id);
+  if (!row || row.status !== "pending") return json({ error: "missing", message: "没有这件待审稿。" }, 404);
+  const gifId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  if (row.source === "upload") {
+    const bytes = await env.GIF_BLOBS.get(submissionBlobKey(id), "arrayBuffer");
+    if (!bytes) return json({ error: "missing", message: "文件不在了。" }, 404);
+    const poster = await env.GIF_BLOBS.get(submissionPosterKey(id), "arrayBuffer");
+    await env.GIF_BLOBS.put(gifBlobKey(gifId), bytes);
+    if (poster) await env.GIF_BLOBS.put(posterBlobKey(gifId), poster);
+    try {
+      await insertGif(env.DB, {
+        id: gifId,
+        title: row.title,
+        tags: row.tags,
+        categoryId: row.category_id,
+        source: "upload",
+        provider: "submission",
+        providerId: row.id,
+        remoteUrl: null,
+        previewUrl: `/api/gifs/${gifId}/media`,
+        posterUrl: poster ? `/api/gifs/${gifId}/poster` : null,
+        pageUrl: null,
+        width: row.width ?? 0,
+        height: row.height ?? 0,
+        bytes: bytes.byteLength,
+        rating: "",
+        createdAt,
+        authorName: row.author_name,
+        submitted: 1,
+      });
+    } catch (error) {
+      await env.GIF_BLOBS.delete(gifBlobKey(gifId));
+      await env.GIF_BLOBS.delete(posterBlobKey(gifId));
+      throw error;
+    }
+    await env.GIF_BLOBS.delete(submissionBlobKey(id));
+    await env.GIF_BLOBS.delete(submissionPosterKey(id));
+  } else {
+    await insertGif(env.DB, {
+      id: gifId,
+      title: row.title,
+      tags: row.tags,
+      categoryId: row.category_id,
+      source: "remote",
+      provider: "submission",
+      providerId: row.id,
+      remoteUrl: row.remote_url,
+      previewUrl: row.preview_url || row.remote_url,
+      posterUrl: null,
+      pageUrl: row.remote_url,
+      width: row.width ?? 0,
+      height: row.height ?? 0,
+      bytes: 0,
+      rating: "",
+      createdAt,
+      authorName: row.author_name,
+      submitted: 1,
+    });
+  }
+  await markSubmission(env.DB, id, "approved", createdAt);
+  const gif = await getGif(env.DB, gifId);
+  return json({ ok: true, gif: gif ? presentGif(gif, false) : null });
+}
+
+async function rejectSubmission(env: Env, id: string): Promise<Response> {
+  const row = await getSubmission(env.DB, id);
+  if (!row || row.status !== "pending") return json({ error: "missing", message: "没有这件待审稿。" }, 404);
+  const marked = await markSubmission(env.DB, id, "rejected", new Date().toISOString());
+  if (!marked) return json({ error: "missing", message: "没有这件待审稿。" }, 404);
+  if (row.source === "upload") {
+    await env.GIF_BLOBS.delete(submissionBlobKey(id));
+    await env.GIF_BLOBS.delete(submissionPosterKey(id));
+  }
+  return json({ ok: true });
 }
 
 async function searchResponse(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {

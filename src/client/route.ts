@@ -3,6 +3,7 @@ export type Route =
   | { name: "search" }
   | { name: "convert" }
   | { name: "admin" }
+  | { name: "submit" }
   | { name: "detail"; id: string }
   | { name: "missing" };
 
@@ -12,6 +13,7 @@ export function parseRoute(pathname: string): Route {
   if (path === "/search") return { name: "search" };
   if (path === "/convert") return { name: "convert" };
   if (path === "/admin") return { name: "admin" };
+  if (path === "/submit") return { name: "submit" };
   const hot = /^\/hot\/(\d{4}-\d{2}-\d{2})$/.exec(path);
   if (hot) return { name: "library", slug: "", hot: hot[1] };
   const category = /^\/c\/([a-z0-9-]{1,40})$/.exec(path);

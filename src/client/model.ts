@@ -28,6 +28,8 @@ export type PublicGif = {
   height: number;
   rating: string;
   createdAt: string;
+  authorName: string;
+  submitted: boolean;
 };
 
 export type SearchHit = {
@@ -79,6 +81,24 @@ export type ModalState =
 
 export type LoadStatus = "idle" | "loading" | "ready" | "error";
 
+export type SubmissionItem = {
+  id: string;
+  title: string;
+  tags: string;
+  categoryId: string;
+  categorySlug: string;
+  categoryName: string;
+  sensitive: boolean;
+  authorName: string;
+  source: "remote" | "upload";
+  remoteUrl: string;
+  width: number;
+  height: number;
+  bytes: number;
+  status: string;
+  createdAt: string;
+};
+
 export type TrendingArchive = { day: string; count: number };
 
 export type TrendingPayload = {
@@ -127,6 +147,8 @@ export type AppState = {
   trendingKey: string;
   trendingStatus: LoadStatus;
   trendingError: string;
+  submissions: SubmissionItem[];
+  submissionStatus: LoadStatus;
 };
 
 export const FALLBACK_LIMITS: Limits = {

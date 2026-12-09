@@ -7,4 +7,6 @@ export const LIMITS = {
   maxWidth: 480,
   maxFrames: 120,
   pageSize: 24,
+  submissionsPerHour: 10,
+  pendingSubmissions: 80,
 } as const;

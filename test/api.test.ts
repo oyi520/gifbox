@@ -254,6 +254,88 @@ describe("local worker API", () => {
     expect(badDay.status).toBe(400);
   });
 
+  it("holds guest GIF submissions for review and deletes rejected uploads", async () => {
+    const gif = tinyGif();
+    const postGif = (title: string, extra = "") => {
+      const boundary = `sub-${title.length}-${extra.length}`;
+      const preface = new TextEncoder().encode(
+        `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\n${title}\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="authorName"\r\n\r\n镇民甲\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="categoryId"\r\n\r\ncat_anime\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="tags"\r\n\r\n投稿\r\n` +
+          (extra ? `--${boundary}\r\nContent-Disposition: form-data; name="company"\r\n\r\n${extra}\r\n` : "") +
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="loop.gif"\r\nContent-Type: image/gif\r\n\r\n`,
+      );
+      const ending = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
+      const payload = new Uint8Array(preface.length + gif.length + ending.length);
+      payload.set(preface, 0);
+      payload.set(gif, preface.length);
+      payload.set(ending, preface.length + gif.length);
+      return worker.fetch("http://gifbox.test/api/submissions", {
+        method: "POST",
+        headers: {
+          "content-type": `multipart/form-data; boundary=${boundary}`,
+          "x-forwarded-for": "203.0.113.40",
+        },
+        body: payload,
+      });
+    };
+
+    const honey = await postGif("蜜罐稿", "spam.example");
+    expect(honey.status).toBe(200);
+    const honeyBody = await honey.json();
+    expect(honeyBody.accepted).toBe(false);
+
+    const locked = await worker.fetch("http://gifbox.test/api/submissions");
+    expect(locked.status).toBe(401);
+
+    const queued = await postGif("待审的猫");
+    expect(queued.status).toBe(201);
+    const queuedBody = await queued.json();
+    const pending = await worker.fetch("http://gifbox.test/api/submissions", { headers: auth() });
+    const pendingBody = await pending.json();
+    expect(pendingBody.submissions.map((item) => item.title)).toContain("待审的猫");
+    expect(pendingBody.submissions.find((item) => item.title === "待审的猫").authorName).toBe("镇民甲");
+
+    const hidden = await worker.fetch("http://gifbox.test/api/gifs");
+    const hiddenBody = await hidden.json();
+    expect(hiddenBody.gifs.map((item) => item.title)).not.toContain("待审的猫");
+
+    const previewDenied = await worker.fetch(`http://gifbox.test/api/submissions/${queuedBody.id}/media`);
+    expect(previewDenied.status).toBe(401);
+    const preview = await worker.fetch(`http://gifbox.test/api/submissions/${queuedBody.id}/media`, { headers: auth() });
+    expect(preview.status).toBe(200);
+    expect(String.fromCharCode(...new Uint8Array(await preview.arrayBuffer()).slice(0, 6))).toBe("GIF89a");
+
+    const notGif = await worker.fetch("http://gifbox.test/api/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.40" },
+      body: JSON.stringify({ title: "假的", categoryId: "cat_anime", remoteUrl: "http://example.com/a.gif" }),
+    });
+    expect(notGif.status).toBe(400);
+
+    const approved = await worker.fetch(`http://gifbox.test/api/submissions/${queuedBody.id}/approve`, {
+      method: "POST",
+      headers: auth(),
+    });
+    expect(approved.status).toBe(200);
+    const visible = await worker.fetch("http://gifbox.test/api/gifs");
+    const visibleBody = await visible.json();
+    const published = visibleBody.gifs.find((item) => item.title === "待审的猫");
+    expect(published.submitted).toBe(true);
+    expect(published.authorName).toBe("镇民甲");
+
+    const doomed = await postGif("不要的稿");
+    const doomedBody = await doomed.json();
+    const rejected = await worker.fetch(`http://gifbox.test/api/submissions/${doomedBody.id}/reject`, {
+      method: "POST",
+      headers: auth(),
+    });
+    expect(rejected.status).toBe(200);
+    const gone = await worker.fetch(`http://gifbox.test/api/submissions/${doomedBody.id}/media`, { headers: auth() });
+    expect(gone.status).toBe(404);
+  });
+
   it("lets visitors save only after the admin enables it", async () => {
     const opened = await worker.fetch("http://gifbox.test/api/settings", {
       method: "PATCH",

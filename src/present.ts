@@ -28,6 +28,8 @@ export type PublicGif = {
   height: number;
   rating: string;
   createdAt: string;
+  authorName: string;
+  submitted: boolean;
 };
 
 export function presentCategory(row: CategoryRow): PublicCategory {
@@ -69,5 +71,7 @@ export function presentGif(row: GifRow, lockSensitive: boolean): PublicGif {
     height: row.height ?? 0,
     rating: row.rating ?? "",
     createdAt: row.created_at,
+    authorName: row.author_name ?? "",
+    submitted: row.submitted === 1,
   };
 }

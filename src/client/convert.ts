@@ -125,10 +125,16 @@ function render(host: ConvertHost): string {
         <button type="button" class="btn" data-action="convert-download">下载 GIF</button>
         <form data-action="convert-save">
           <label class="field">标题<input name="title" maxlength="80" value="${esc(session.title)}" /></label>
+          <label class="sr">不要填写<input name="company" tabindex="-1" autocomplete="off" /></label>
           <label class="field">标签<input name="tags" maxlength="100" value="${esc(session.tags)}" placeholder="用逗号分开" /></label>
+          <label class="field">昵称<input name="authorName" maxlength="24" placeholder="投稿时用，不填就是匿名镇民" /></label>
           <div class="choices">${choices}</div>
-          ${host.canSave() ? "" : `<p class="warn">保存到本站需要管理口令。<a href="/admin" data-link>去解锁</a>。下载不受影响。</p>`}
-          <button class="btn" type="submit" ${host.canSave() ? "" : "disabled"}>保存到小镇</button>
+          <p class="fine">投稿会先审核。禁止露骨色情和未成年人内容。保存到收藏库仍然要管理口令。</p>
+          ${host.canSave() ? "" : `<p class="warn">直接保存需要管理口令。<a href="/admin" data-link>去解锁</a></p>`}
+          <div class="row-actions">
+            <button class="btn ghost" type="button" data-action="convert-submit">投稿审核</button>
+            <button class="btn" type="submit" ${host.canSave() ? "" : "disabled"}>保存到小镇</button>
+          </div>
         </form>
       </div>`
     : `<div class="stage-empty">${session.running ? esc(session.progressText || "正在准备胶片…") : "循环会停在这格胶片里"}</div>`;
@@ -306,6 +312,10 @@ function bind(root: HTMLElement, host: ConvertHost): void {
     root.innerHTML = render(host);
     bind(root, host);
   });
+  root.querySelector('[data-action="convert-submit"]')?.addEventListener("click", () => {
+    const form = root.querySelector("form");
+    if (form) void submitConverted(form, host);
+  });
   root.querySelector('[data-action="convert-download"]')?.addEventListener("click", () => {
     if (!session.resultUrl) return;
     const anchor = document.createElement("a");
@@ -434,6 +444,31 @@ async function run(root: HTMLElement, host: ConvertHost): Promise<void> {
     session.error = error instanceof Error ? error.message : "转换失败";
     root.innerHTML = render(host);
     bind(root, host);
+  }
+}
+
+async function submitConverted(form: HTMLFormElement, host: ConvertHost): Promise<void> {
+  if (!session.resultBlob) return;
+  const data = new FormData(form);
+  const categoryId = String(data.get("categoryId") ?? "");
+  session.categoryId = categoryId;
+  session.title = String(data.get("title") ?? session.title);
+  session.tags = String(data.get("tags") ?? "");
+  const body = new FormData();
+  body.set("title", session.title);
+  body.set("tags", session.tags);
+  body.set("authorName", String(data.get("authorName") ?? ""));
+  body.set("categoryId", categoryId);
+  body.set("company", String(data.get("company") ?? ""));
+  body.set("width", String(session.resultWidth));
+  body.set("height", String(session.resultHeight));
+  body.set("file", session.resultBlob, "loop.gif");
+  if (session.posterBlob) body.set("poster", session.posterBlob, "poster.jpg");
+  try {
+    await api("/api/submissions", "", { method: "POST", body });
+    host.toast("已送去审核，通过后才会公开");
+  } catch (error) {
+    host.toast(error instanceof ApiError ? error.message : "投稿没有送出");
   }
 }
 
