@@ -63,7 +63,7 @@ export function buildKlipyUrl(options: {
   url.searchParams.set("q", options.query.slice(0, 50));
   url.searchParams.set("limit", "20");
   url.searchParams.set("contentfilter", options.contentFilter);
-  url.searchParams.set("client_key", "gifbox");
+  url.searchParams.set("client_key", "giftown");
   url.searchParams.set("locale", "zh_CN");
   url.searchParams.set("country", "CN");
   if (options.pos) url.searchParams.set("pos", options.pos);

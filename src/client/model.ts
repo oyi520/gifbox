@@ -79,6 +79,18 @@ export type ModalState =
 
 export type LoadStatus = "idle" | "loading" | "ready" | "error";
 
+export type TrendingArchive = { day: string; count: number };
+
+export type TrendingPayload = {
+  day: string | null;
+  requestedDay: string | null;
+  fallback: boolean;
+  today: string;
+  items: SearchHit[];
+  archive: TrendingArchive[];
+  hint?: string;
+};
+
 export type AppState = {
   route: Route;
   bootstrap: Bootstrap | null;
@@ -111,6 +123,10 @@ export type AppState = {
   detailError: string;
   detailKey: string;
   saveHit: SearchHit | null;
+  trending: TrendingPayload | null;
+  trendingKey: string;
+  trendingStatus: LoadStatus;
+  trendingError: string;
 };
 
 export const FALLBACK_LIMITS: Limits = {

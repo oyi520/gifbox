@@ -36,7 +36,7 @@ export function mediaSrc(url: string, sensitive: boolean, ageOk: boolean): strin
 
 export function fileName(title: string): string {
   const base = title.replace(/[^\w\u4e00-\u9fff-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
-  return `${base || "gifbox"}.gif`;
+  return `${base || "gif-town"}.gif`;
 }
 
 export function ratingLabel(rating: string): string {

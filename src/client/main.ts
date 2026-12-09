@@ -1,7 +1,7 @@
 import { api, ApiError } from "./api";
 import { mountConvert, type ConvertHost } from "./convert";
 import { fileName, safeUrl } from "./html";
-import type { AppState, Bootstrap, PublicGif, SearchHit } from "./model";
+import type { AppState, Bootstrap, PublicGif, SearchHit, TrendingPayload } from "./model";
 import { parseRoute } from "./route";
 import { blockedCategory, documentTitle, renderApp } from "./view";
 
@@ -37,6 +37,10 @@ const state: AppState = {
   detailError: "",
   detailKey: "",
   saveHit: null,
+  trending: null,
+  trendingKey: "",
+  trendingStatus: "idle",
+  trendingError: "",
 };
 
 let listObserver: IntersectionObserver | null = null;
@@ -73,6 +77,15 @@ function toast(message: string): void {
 
 function messageOf(error: unknown): string {
   return error instanceof ApiError ? error.message : "请求失败";
+}
+
+function isTownHome(): boolean {
+  return state.route.name === "library" && state.route.slug === "";
+}
+
+function trendingDesired(): string {
+  const hot = state.route.name === "library" ? state.route.hot : "";
+  return hot || "latest";
 }
 
 function libraryDesired(): string {
@@ -117,6 +130,7 @@ function afterPaint(): void {
     if (provider?.configured && state.searchApplied && state.searchKey !== searchDesired()) void loadSearch();
   }
   if (state.route.name === "detail" && state.detailKey !== state.route.id) void loadDetail();
+  if (isTownHome() && state.trendingKey !== trendingDesired()) void loadTrending();
   observeMore();
   bindFrames();
 }
@@ -313,6 +327,27 @@ async function loadMoreSearch(): Promise<void> {
   }
 }
 
+async function loadTrending(): Promise<void> {
+  if (!isTownHome()) return;
+  const key = trendingDesired();
+  state.trendingKey = key;
+  state.trendingStatus = "loading";
+  state.trendingError = "";
+  paint("keep");
+  try {
+    const hot = state.route.name === "library" ? state.route.hot : "";
+    const data = await api<TrendingPayload>(hot ? `/api/trending?day=${hot}` : "/api/trending", state.token);
+    if (state.trendingKey !== key) return;
+    state.trending = data;
+    state.trendingStatus = "ready";
+  } catch (error) {
+    if (state.trendingKey !== key) return;
+    state.trendingStatus = "error";
+    state.trendingError = messageOf(error);
+  }
+  paint("keep");
+}
+
 async function loadDetail(): Promise<void> {
   if (state.route.name !== "detail") return;
   const id = state.route.id;
@@ -485,7 +520,10 @@ function onClick(event: Event): void {
   }
   if (action === "save-hit") {
     const id = button.dataset.providerId ?? "";
-    state.saveHit = state.searchHits.find((hit) => hit.providerId === id && hit.provider === state.searchProvider) ?? null;
+    state.saveHit =
+      state.searchHits.find((hit) => hit.providerId === id && hit.provider === state.searchProvider) ??
+      state.trending?.items.find((hit) => hit.providerId === id) ??
+      null;
     if (state.saveHit) {
       state.modal = { type: "save" };
       paint("keep");
@@ -505,7 +543,7 @@ function onClick(event: Event): void {
     const url = button.dataset.url;
     void copyText(path ? new URL(path, location.origin).toString() : (url ?? ""));
   }
-  if (action === "download") void download(button.dataset.url ?? "", button.dataset.name ?? "gifbox");
+  if (action === "download") void download(button.dataset.url ?? "", button.dataset.name ?? "gif-town");
   if (action === "reveal") {
     const frame = button.closest<HTMLElement>(".frame");
     frame?.classList.add("is-revealed");
@@ -519,6 +557,7 @@ function onClick(event: Event): void {
     paint("keep");
   }
   if (action === "toggle-guest") void toggleGuest();
+  if (action === "refresh-trending") void refreshTrendingNow();
   if (action === "convert-pick") {
     document.querySelector<HTMLInputElement>("#video-file")?.click();
   }
@@ -564,6 +603,17 @@ async function adminLogin(form: HTMLFormElement): Promise<void> {
     state.token = token;
     storageSet(sessionStorage, "gifbox.admin", token);
     toast("已解锁管理");
+    paint("keep");
+  } catch (error) {
+    toast(messageOf(error));
+  }
+}
+
+async function refreshTrendingNow(): Promise<void> {
+  try {
+    const result = await api<{ message: string }>("/api/trending/refresh", state.token, { method: "POST" });
+    state.trendingKey = "";
+    toast(result.message);
     paint("keep");
   } catch (error) {
     toast(messageOf(error));
@@ -630,7 +680,7 @@ async function saveRemote(form: HTMLFormElement): Promise<void> {
     });
     state.modal = null;
     state.libraryKey = "";
-    toast("已收入匣子");
+    toast("已住进小镇");
     paint("keep");
   } catch (error) {
     toast(messageOf(error));
@@ -663,7 +713,7 @@ async function removeGif(id: string): Promise<void> {
     await api(`/api/gifs/${id}`, state.token, { method: "DELETE" });
     state.modal = null;
     state.libraryKey = "";
-    toast("已拿出匣子");
+    toast("已请出小镇");
     if (state.route.name === "detail") go("/");
     else paint("keep");
   } catch (error) {

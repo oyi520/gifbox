@@ -4,7 +4,10 @@ import type { AppState, Category, PublicGif, SearchHit } from "./model";
 
 function currentPath(state: AppState): string {
   const route = state.route;
-  if (route.name === "library") return route.slug ? `/c/${route.slug}` : "/";
+  if (route.name === "library") {
+    if (route.hot) return `/hot/${route.hot}`;
+    return route.slug ? `/c/${route.slug}` : "/";
+  }
   if (route.name === "search") return "/search";
   if (route.name === "convert") return "/convert";
   if (route.name === "admin") return "/admin";
@@ -46,15 +49,15 @@ function shell(state: AppState, view: string, modal: string): string {
   return `<div class="shell">
     <aside class="side">
       <a class="brand" href="/" data-link>
-        <span class="brand-mark" aria-hidden="true">匣</span>
+        <img class="brand-mark" src="/brand/avatar.jpg" alt="" width="64" height="64" />
         <span class="brand-type">
-          <span class="brand-zh">帧匣</span>
-          <span class="brand-en">ZHENXIA</span>
+          <span class="brand-zh">GIF小镇</span>
+          <span class="brand-en">GIF TOWN</span>
         </span>
       </a>
-      <p class="brand-note">把动图收进一匣。</p>
+      <p class="brand-note">把动图带回镇上。</p>
       <nav class="side-nav" aria-label="页面">
-        ${navLink("/", "收藏", "image", libraryCurrent)}
+        ${navLink("/", "小镇", "image", libraryCurrent)}
         ${navLink("/search", "网上搜", "search", path === "/search")}
         ${navLink("/convert", "视频转 GIF", "film", path === "/convert")}
       </nav>
@@ -69,7 +72,7 @@ function shell(state: AppState, view: string, modal: string): string {
     </aside>
     <main class="main"><div class="main-inner">${view}</div></main>
     <nav class="tabbar" aria-label="移动导航">
-      ${navLink("/", "收藏", "image", libraryCurrent)}
+      ${navLink("/", "小镇", "image", libraryCurrent)}
       ${navLink("/search", "搜索", "search", path === "/search")}
       ${navLink("/convert", "转 GIF", "film", path === "/convert")}
       ${navLink("/admin", "管理", "lock", path === "/admin")}
@@ -167,24 +170,76 @@ function chips(state: AppState): string {
   return `<div class="chips">${all}${rest}</div>`;
 }
 
+function formatDay(day: string): string {
+  const [year, month, date] = day.split("-");
+  if (!year || !month || !date) return day;
+  return `${year}年${Number(month)}月${Number(date)}日`;
+}
+
+function homeTop(state: AppState): string {
+  const hot = state.route.name === "library" ? state.route.hot : "";
+  const data = state.trending;
+  const archive = (data?.archive ?? [])
+    .map((item) => {
+      const href = item.day === data?.today ? "/" : `/hot/${item.day}`;
+      const current = data?.day === item.day;
+      return `<a class="chip" href="${href}" data-link ${current ? 'aria-current="page"' : ""}>${esc(formatDay(item.day))}</a>`;
+    })
+    .join("");
+  let body = `<div class="search-grid">${skeletons()}</div>`;
+  if (state.trendingStatus === "error") {
+    body = `<div class="empty"><h2>热门没有送到</h2><p>${esc(state.trendingError)}</p></div>`;
+  } else if (state.trendingStatus === "ready" && (!data || data.items.length === 0)) {
+    body = `<div class="empty"><h2>热门还在路上</h2><p>${esc(data?.hint || "今天还没拉到。每天北京时间早上 8 点会自动更新。")}</p></div>`;
+  } else if (data && data.items.length > 0 && state.trendingStatus === "ready") {
+    body = `<div class="search-grid">${data.items.map((hit) => searchCard(hit)).join("")}</div><p class="endcap">Powered by GIPHY</p>`;
+  }
+  const label = data?.day ? formatDay(data.day) : hot ? formatDay(hot) : "今天";
+  const note = data?.fallback ? esc(data.hint || "先看最近一天。") : "来自 GIPHY 热门，分级不超过 PG-13，不放进轻度色情。";
+  return `<section class="hero">
+      <img class="hero-banner" src="/brand/banner.jpg" alt="" />
+      <div class="hero-shade"></div>
+      <div class="hero-dots"></div>
+      <div class="hero-copy">
+        <img class="hero-avatar" src="/brand/avatar.jpg" alt="GIF小镇招牌" width="256" height="256" />
+        <div>
+          <p class="kicker">GIF TOWN</p>
+          <h1>GIF小镇</h1>
+          <p>把喜欢的动图带回镇上。外链记在街口，自己转的才住下来。</p>
+        </div>
+      </div>
+    </section>
+    <section class="hot">
+      <header class="hot-head">
+        <div>
+          <p class="kicker">${hot ? "往日热门" : "今日热门"}</p>
+          <h2>${esc(label)}</h2>
+          <p class="fine">${note}</p>
+        </div>
+      </header>
+      ${archive ? `<div class="chips">${archive}</div>` : ""}
+      ${body}
+    </section>`;
+}
+
 function libraryView(state: AppState): string {
   const slug = state.route.name === "library" ? state.route.slug : "";
   const category = slug ? categoryOf(state, slug) : undefined;
   if (slug && state.bootstrap && !category) {
-    return `<header class="mast"><p class="kicker">分类</p><h1>没有这一匣</h1><p class="lede">分类可能被改过地址。回收藏库看看。</p><a class="btn" href="/" data-link>回收藏库</a></header>`;
+    return `<header class="mast"><p class="kicker">分类</p><h1>没有这条街</h1><p class="lede">分类可能被改过地址。回小镇看看。</p><a class="btn" href="/" data-link>回小镇</a></header>`;
   }
   if (blockedCategory(state) && category) {
     return `<header class="mast"><p class="kicker">18+</p><h1>${esc(category.name)}</h1><p class="lede">${esc(category.blurb)}</p></header>
       <section class="locked-panel">
-        <span class="brand-mark" aria-hidden="true">${icon("lock")}</span>
-        <h2>这一匣默认锁着</h2>
+        <span class="brand-mark lock-mark" aria-hidden="true">${icon("lock")}</span>
+        <h2>这条街默认锁着</h2>
         <p>缩略图在确认年龄之后才会加载，而且先是糊的。这里不收露骨内容。</p>
       </section>`;
   }
-  const title = category ? category.name : "一匣动图";
+  const title = category ? category.name : "镇上的收藏";
   const lede = category
     ? category.blurb
-    : "动漫、游戏、性质、轻度内容，分开收着。网上的只记外链，自己转的才占这台匣子。";
+    : "动漫、游戏、性质、轻度内容，分街收着。网上的只记外链，自己转的才住进这座小镇。";
   const count = state.libraryStatus === "ready" ? `<p class="count">共 ${state.libraryTotal} 张</p>` : "";
   let body = skeletons();
   let footer = "";
@@ -192,18 +247,19 @@ function libraryView(state: AppState): string {
     body = `<div class="empty"><h2>没有翻开</h2><p>${esc(state.libraryError)}</p><button type="button" class="btn" data-action="retry-library">再试一次</button></div>`;
   } else if (state.libraryStatus === "ready" && state.libraryItems.length === 0) {
     body = `<div class="empty">
-      <svg class="empty-art" viewBox="0 0 160 110" aria-hidden="true"><rect x="28" y="24" width="104" height="68" rx="10" fill="none" stroke="currentColor" stroke-width="2"/><rect x="42" y="36" width="76" height="44" rx="6" fill="currentColor" opacity=".12"/><circle cx="80" cy="58" r="8" fill="#ff5a36"/></svg>
-      <h2>${state.libraryApplied ? "匣子里没有这个词" : "匣子还是空的"}</h2>
+      <svg class="empty-art" viewBox="0 0 160 110" aria-hidden="true"><rect x="28" y="24" width="104" height="68" rx="10" fill="none" stroke="currentColor" stroke-width="2"/><rect x="42" y="36" width="76" height="44" rx="6" fill="currentColor" opacity=".12"/><circle cx="80" cy="58" r="8" fill="#ff4d8d"/></svg>
+      <h2>${state.libraryApplied ? "镇上没有这个词" : "镇上还是空的"}</h2>
       <p>${state.libraryApplied ? "换个标题或标签试试。" : "去网上捡一张，或把一段视频收成 GIF。收藏默认要管理口令。"}</p>
       <div class="row-actions"><a class="btn" href="/search" data-link>网上搜</a><a class="btn ghost" href="/convert" data-link>视频转 GIF</a></div>
     </div>`;
   } else if (state.libraryStatus === "ready" || state.libraryItems.length > 0) {
     body = state.libraryItems.map((gif) => libraryCard(gif, state)).join("");
-    footer = state.libraryNext != null ? `<div id="sentinel" class="sentinel">继续往下</div>` : `<p class="endcap">这一匣翻完了</p>`;
+    footer = state.libraryNext != null ? `<div id="sentinel" class="sentinel">继续往下</div>` : `<p class="endcap">今天就逛到这</p>`;
   }
-  return `<header class="mast">
+    const home = !slug;
+    return `${home ? homeTop(state) : ""}<header class="mast">
       <div>
-        <p class="kicker">${category ? (category.sensitive ? "18+" : "分类") : "收藏库"}</p>
+        <p class="kicker">${category ? (category.sensitive ? "18+" : "分类") : "收藏"}</p>
         <h1>${esc(title)}</h1>
         <p class="lede">${esc(lede)}</p>
         ${count}
@@ -294,7 +350,7 @@ function searchView(state: AppState): string {
 function detailView(state: AppState): string {
   if (state.detailStatus === "loading" || state.detailStatus === "idle") return `<div class="masonry">${skeletons()}</div>`;
   if (state.detailStatus === "error" || !state.detail) {
-    return `<div class="empty"><h2>找不到这张</h2><p>${esc(state.detailError || "它可能已经被拿出匣子。")}</p><a class="btn" href="/" data-link>回收藏库</a></div>`;
+    return `<div class="empty"><h2>找不到这张</h2><p>${esc(state.detailError || "它可能已经被请出小镇。")}</p><a class="btn" href="/" data-link>回小镇</a></div>`;
   }
   const gif = state.detail;
   if (gif.locked) {
@@ -354,7 +410,7 @@ function saveModal(state: AppState): string {
   const canSave = Boolean(state.token) || Boolean(state.bootstrap?.guestSave);
   return `<div class="modal-back"><form class="modal" role="dialog" aria-modal="true" aria-labelledby="save-title" data-action="save-remote">
     <p class="kicker">收藏</p>
-    <h2 id="save-title">收进哪一匣？</h2>
+    <h2 id="save-title">收进哪一条街？</h2>
     <label class="field">标题<input name="title" maxlength="80" value="${esc(hit.title)}" /></label>
     <label class="field">标签<input name="tags" maxlength="100" placeholder="用逗号分开" /></label>
     <div class="choices">${categoryChoices(state, "categoryId")}</div>
@@ -382,7 +438,7 @@ function deleteModal(state: AppState): string {
   const gif = findListed(state, state.modal.id);
   return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true">
     <p class="kicker">删除</p>
-    <h2>从匣子里拿掉？</h2>
+    <h2>请出小镇？</h2>
     <p>${esc(gif?.title || "这张动图")} 会从收藏里消失。外链本来就不在这台服务器上；自己转的文件会一并删掉。</p>
     <div class="row-actions">
       <button type="button" class="btn danger-btn" data-action="confirm-delete" data-id="${esc(state.modal.id)}">删除</button>
@@ -418,7 +474,13 @@ function adminView(state: AppState): string {
       </form>`;
     })
     .join("");
-  return `<header class="mast"><div><p class="kicker">管理</p><h1>匣子的账本</h1><p class="lede">分类名字可以改，地址不变。轻度那一档始终默认隐藏，不能从这里关掉年龄确认。</p></div></header>
+  return `<header class="mast"><div><p class="kicker">管理</p><h1>小镇的账本</h1><p class="lede">分类名字可以改，地址不变。轻度那一档始终默认隐藏，不能从这里关掉年龄确认。</p></div></header>
+    <section class="panel">
+      <div class="switch-row">
+        <div><h2>今日热门</h2><p>立刻向 GIPHY 要一批不超过 PG-13 的热门。每天北京时间 8 点也会自动更新，不会放进轻度色情。</p></div>
+        <button type="button" class="btn" data-action="refresh-trending">立即刷新</button>
+      </div>
+    </section>
     <section class="panel">
       <div class="switch-row">
         <div><h2>访客收藏</h2><p>关掉时，只有管理口令能保存。搜索和本地转 GIF 不受影响。</p></div>
@@ -430,11 +492,11 @@ function adminView(state: AppState): string {
 }
 
 function missingView(): string {
-  return `<div class="empty"><h2>这一页不在匣子里</h2><a class="btn" href="/" data-link>回收藏库</a></div>`;
+  return `<div class="empty"><h2>这条路不在镇上</h2><a class="btn" href="/" data-link>回小镇</a></div>`;
 }
 
 function bootError(state: AppState): string {
-  return `<div class="splash"><div class="brand-mark">匣</div><h1>匣子打不开</h1><p>${esc(state.bootError)}</p><button type="button" class="btn" data-action="retry-boot">再试一次</button></div>`;
+  return `<div class="splash"><img class="brand-mark" src="/brand/avatar.jpg" alt="" width="96" height="96" /><h1>小镇的门没开</h1><p>${esc(state.bootError)}</p><button type="button" class="btn" data-action="retry-boot">再试一次</button></div>`;
 }
 
 function modalFor(state: AppState): string {
@@ -447,7 +509,7 @@ function modalFor(state: AppState): string {
 
 export function renderApp(state: AppState): string {
   if (state.bootError && !state.bootstrap) return bootError(state);
-  if (!state.bootstrap) return `<div class="splash"><div class="brand-mark">匣</div><p class="splash-name">帧匣</p><p class="splash-en">ZHENXIA</p></div>`;
+  if (!state.bootstrap) return `<div class="splash"><img class="brand-mark" src="/brand/avatar.jpg" alt="" width="96" height="96" /><p class="splash-name">GIF小镇</p><p class="splash-en">GIF TOWN</p></div>`;
   let view = "";
   if (state.route.name === "library") view = libraryView(state);
   else if (state.route.name === "search") view = searchView(state);
@@ -459,13 +521,13 @@ export function renderApp(state: AppState): string {
 }
 
 export function documentTitle(state: AppState): string {
-  if (state.route.name === "search") return "网上搜 · 帧匣";
-  if (state.route.name === "convert") return "视频转 GIF · 帧匣";
-  if (state.route.name === "admin") return "管理 · 帧匣";
-  if (state.route.name === "detail") return state.detail ? `${state.detail.title} · 帧匣` : "动图 · 帧匣";
+  if (state.route.name === "search") return "网上搜 · GIF小镇";
+  if (state.route.name === "convert") return "视频转 GIF · GIF小镇";
+  if (state.route.name === "admin") return "管理 · GIF小镇";
+  if (state.route.name === "detail") return state.detail ? `${state.detail.title} · GIF小镇` : "动图 · GIF小镇";
   if (state.route.name === "library" && state.route.slug) {
     const category = categoryOf(state, state.route.slug);
-    return category ? `${category.name} · 帧匣` : "分类 · 帧匣";
+    return category ? `${category.name} · GIF小镇` : "分类 · GIF小镇";
   }
-  return "帧匣";
+  return "GIF小镇";
 }

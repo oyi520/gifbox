@@ -1,4 +1,5 @@
-# 帧匣 / gifbox
+# GIF小镇 / gifbox
+# Worker 名称保持 gifbox，避免部署时换成另一个 Worker。
 # 占位 id 不是真实账号。部署前换成 `wrangler d1 create` 和 `wrangler kv namespace create` 的结果。
 # 不要把 API key、管理口令或账号 id 写进这个文件。密钥用 `wrangler secret put` 或本地 .dev.vars。
 
@@ -33,3 +34,7 @@ migrations_dir = "migrations"
 [[kv_namespaces]]
 binding = "GIF_BLOBS"
 id = "00000000000000000000000000000001"
+
+# 每天 00:00 UTC = 北京时间 08:00。中国不实行夏令时。
+[triggers]
+crons = ["0 0 * * *"]
