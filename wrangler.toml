@@ -1,0 +1,35 @@
+# 帧匣 / gifbox
+# 占位 id 不是真实账号。部署前换成 `wrangler d1 create` 和 `wrangler kv namespace create` 的结果。
+# 不要把 API key、管理口令或账号 id 写进这个文件。密钥用 `wrangler secret put` 或本地 .dev.vars。
+
+name = "gifbox"
+main = "src/index.ts"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gifbox"
+database_id = "00000000-0000-4000-8000-000000000001"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "GIF_BLOBS"
+id = "00000000000000000000000000000001"

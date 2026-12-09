@@ -1,0 +1,26 @@
+{
+  "name": "gifbox",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "dev": "npm run build:client && wrangler dev",
+    "db:migrate": "wrangler d1 migrations apply gifbox --local",
+    "db:migrate:remote": "wrangler d1 migrations apply gifbox --remote",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run build:client && npm run typecheck && npm test",
+    "deploy": "npm run build:client && wrangler deploy"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
+  }
+}

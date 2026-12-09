@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+*.log
+.DS_Store
+dist/
+coverage/
+public/app.js
+public/app.js.map
+test-state/
+.mf/
