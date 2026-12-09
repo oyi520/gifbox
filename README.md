@@ -151,4 +151,26 @@ curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" https://<你的域名>/api
 - `src/client`：界面，构建到 `public/app.js`（不提交）
 - `migrations/0001_init.sql`：D1 表和四个默认分类
 - `migrations/0002_trending.sql`：每日热门
+- `migrations/0003_submissions.sql`：投稿审核队列，以及收藏上的投稿人昵称
+
+## 投稿
+
+访客不用登录就能投稿：上传 GIF（最大 8 MB，存 KV）、粘贴 https GIF 链接（只存外链），或在视频转 GIF 页把结果送审。要填标题和分类，标签和昵称可选。轻度色情同样进审核，页面写明禁止露骨色情和未成年人内容。
+
+稿子默认不公开。管理页「投稿审核」可以预览、改分类、通过或拒绝。通过后才进收藏库，卡片带「投稿」和昵称。拒绝会删掉 KV 里的文件。
+
+防滥用：按 IP 的哈希每小时最多 10 条，待审核最多 80 条，上传要有 GIF 魔数（GIF87a / GIF89a），表单里有一个蜜罐字段 `company`。
+
+待审核列表给以后做通知用，要管理口令：
+
+```bash
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" https://<你的域名>/api/submissions
+```
+
+已经在线上的话，再迁移一次再部署：
+
+```bash
+npm run db:migrate:remote
+npm run deploy
+```
 - `public`：HTML、样式、安全响应头

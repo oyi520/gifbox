@@ -11,6 +11,7 @@ function currentPath(state: AppState): string {
   if (route.name === "search") return "/search";
   if (route.name === "convert") return "/convert";
   if (route.name === "admin") return "/admin";
+  if (route.name === "submit") return "/submit";
   if (route.name === "detail") return `/g/${route.id}`;
   return "/";
 }
@@ -58,6 +59,7 @@ function shell(state: AppState, view: string, modal: string): string {
       <p class="brand-note">把动图带回镇上。</p>
       <nav class="side-nav" aria-label="页面">
         ${navLink("/", "小镇", "image", libraryCurrent)}
+        <a class="nav-link nav-submit" href="/submit" data-link ${path === "/submit" ? 'aria-current="page"' : ""}>${icon("plus")}<span>投稿</span></a>
         ${navLink("/search", "网上搜", "search", path === "/search")}
         ${navLink("/convert", "视频转 GIF", "film", path === "/convert")}
       </nav>
@@ -73,6 +75,7 @@ function shell(state: AppState, view: string, modal: string): string {
     <main class="main"><div class="main-inner">${view}</div></main>
     <nav class="tabbar" aria-label="移动导航">
       ${navLink("/", "小镇", "image", libraryCurrent)}
+      <a class="nav-link nav-submit" href="/submit" data-link ${path === "/submit" ? 'aria-current="page"' : ""}>${icon("plus")}<span>投稿</span></a>
       ${navLink("/search", "搜索", "search", path === "/search")}
       ${navLink("/convert", "转 GIF", "film", path === "/convert")}
       ${navLink("/admin", "管理", "lock", path === "/admin")}
@@ -123,8 +126,9 @@ function libraryCard(gif: PublicGif, state: AppState): string {
     <i class="sprocket" aria-hidden="true"></i>
     ${frameHtml({ poster, gif: moving, title: gif.title, width: gif.width, height: gif.height, sensitive: gif.sensitive })}
     <div class="card-body">
-      <div class="card-kicker"><span class="pill" data-slug="${esc(gif.categorySlug)}">${esc(gif.categoryName)}</span>${ratingLabel(gif.rating) ? `<span class="rate">${ratingLabel(gif.rating)}</span>` : ""}</div>
+      <div class="card-kicker"><span class="pill" data-slug="${esc(gif.categorySlug)}">${esc(gif.categoryName)}</span>${gif.submitted ? `<span class="badge-sub">投稿</span>` : ""}${ratingLabel(gif.rating) ? `<span class="rate">${ratingLabel(gif.rating)}</span>` : ""}</div>
       <h3>${esc(gif.title)}</h3>
+      ${gif.submitted && gif.authorName ? `<p class="tags">来自 ${esc(gif.authorName)}</p>` : ""}
       ${gif.tags ? `<p class="tags">${esc(gif.tags)}</p>` : ""}
       <div class="card-actions">
         <button type="button" class="icon-btn" data-action="copy" data-path="/g/${esc(gif.id)}" aria-label="复制链接">${icon("link")}</button>
@@ -451,6 +455,67 @@ function findListed(state: AppState, id: string): PublicGif | null {
   return state.libraryItems.find((gif) => gif.id === id) ?? (state.detail?.id === id ? state.detail : null);
 }
 
+function submitView(state: AppState): string {
+  return `<header class="mast">
+      <div>
+        <p class="kicker">投稿</p>
+        <h1>把一张 GIF 送到镇上</h1>
+        <p class="lede">不用登录。稿子先进入审核，通过后才会出现在收藏里，并标上「投稿」和你的昵称。禁止露骨色情，也禁止任何未成年人内容。</p>
+      </div>
+    </header>
+    <form class="panel submit-form" data-action="submit-gif">
+      <label class="sr">不要填写<input name="company" tabindex="-1" autocomplete="off" /></label>
+      <label class="field">标题<input name="title" maxlength="80" required placeholder="给这张动图起个名" /></label>
+      <label class="field">昵称<input name="authorName" maxlength="24" placeholder="不填就是匿名镇民" /></label>
+      <label class="field">标签<input name="tags" maxlength="100" placeholder="用逗号分开，可不填" /></label>
+      <p class="fine">选一条街。轻度色情同样要审核，只收擦边，不收露骨画面。</p>
+      <div class="choices">${categoryChoices(state, "categoryId")}</div>
+      <div class="split">
+        <label class="field">上传 GIF<input name="file" type="file" accept="image/gif,.gif" /></label>
+        <label class="field">或粘贴 GIF 链接<input name="remoteUrl" type="url" placeholder="https://…" /></label>
+      </div>
+      <p class="fine">文件最大 8 MB，而且必须真的是 GIF。链接只记外链，必须是 https，并且直接指向 GIF。</p>
+      <button class="btn" type="submit">送去审核</button>
+    </form>`;
+}
+
+function reviewQueue(state: AppState): string {
+  if (state.submissionStatus !== "ready" && state.submissionStatus !== "error") {
+    return `<section class="panel"><h2>投稿审核</h2><p class="fine">正在把稿子拿出来…</p></section>`;
+  }
+  if (state.submissionStatus === "error") {
+    return `<section class="panel"><h2>投稿审核</h2><p class="warn">审核列表没有加载出来。</p></section>`;
+  }
+  if (state.submissions.length === 0) {
+    return `<section class="panel"><h2>投稿审核</h2><p class="fine">现在没有待审核的稿子。</p></section>`;
+  }
+  const cards = state.submissions
+    .map((item) => {
+      const preview = item.source === "remote" && safeUrl(item.remoteUrl)
+        ? `<img class="review-img" src="${esc(safeUrl(item.remoteUrl))}" alt="" />`
+        : `<img class="review-img js-review" data-id="${esc(item.id)}" alt="" />`;
+      const options = (state.bootstrap?.categories ?? [])
+        .map((category) => `<option value="${esc(category.id)}" ${category.id === item.categoryId ? "selected" : ""}>${esc(category.name)}</option>`)
+        .join("");
+      return `<article class="review-card" data-slug="${esc(item.categorySlug)}">
+        ${preview}
+        <div>
+          <p class="kicker">${esc(item.authorName)} · ${item.source === "upload" ? "文件" : "外链"}</p>
+          <h3>${esc(item.title)}</h3>
+          ${item.tags ? `<p class="tags">${esc(item.tags)}</p>` : ""}
+          ${item.sensitive ? `<p class="warn">轻度色情。确认没有露骨内容和未成年人。</p>` : ""}
+          <label class="field">分类<select data-action="review-category" data-id="${esc(item.id)}">${options}</select></label>
+          <div class="row-actions">
+            <button type="button" class="btn small" data-action="approve-submission" data-id="${esc(item.id)}">通过</button>
+            <button type="button" class="btn small danger-btn" data-action="reject-submission" data-id="${esc(item.id)}">拒绝</button>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join("");
+  return `<section class="panel review-list"><h2>投稿审核</h2><p class="fine">待审 ${state.submissions.length} 件。通过后才进收藏库。拒绝会删掉上传的文件。</p>${cards}</section>`;
+}
+
 function adminView(state: AppState): string {
   const boot = state.bootstrap;
   if (!boot) return "";
@@ -475,6 +540,7 @@ function adminView(state: AppState): string {
     })
     .join("");
   return `<header class="mast"><div><p class="kicker">管理</p><h1>小镇的账本</h1><p class="lede">分类名字可以改，地址不变。轻度那一档始终默认隐藏，不能从这里关掉年龄确认。</p></div></header>
+    ${reviewQueue(state)}
     <section class="panel">
       <div class="switch-row">
         <div><h2>今日热门</h2><p>立刻向 GIPHY 要一批不超过 PG-13 的热门。每天北京时间 8 点也会自动更新，不会放进轻度色情。</p></div>
@@ -516,6 +582,7 @@ export function renderApp(state: AppState): string {
   else if (state.route.name === "convert") view = `<div id="convert-root"></div>`;
   else if (state.route.name === "detail") view = detailView(state);
   else if (state.route.name === "admin") view = adminView(state);
+  else if (state.route.name === "submit") view = submitView(state);
   else view = missingView();
   return shell(state, view, modalFor(state));
 }
@@ -524,6 +591,7 @@ export function documentTitle(state: AppState): string {
   if (state.route.name === "search") return "网上搜 · GIF小镇";
   if (state.route.name === "convert") return "视频转 GIF · GIF小镇";
   if (state.route.name === "admin") return "管理 · GIF小镇";
+  if (state.route.name === "submit") return "投稿 · GIF小镇";
   if (state.route.name === "detail") return state.detail ? `${state.detail.title} · GIF小镇` : "动图 · GIF小镇";
   if (state.route.name === "library" && state.route.slug) {
     const category = categoryOf(state, state.route.slug);
