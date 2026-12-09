@@ -229,6 +229,31 @@ describe("local worker API", () => {
     expect(gone.status).toBe(404);
   });
 
+  it("serves an empty trending shelf and refuses a refresh without the admin token", async () => {
+    const empty = await worker.fetch("http://gifbox.test/api/trending");
+    expect(empty.status).toBe(200);
+    const body = await empty.json();
+    expect(body.day).toBeNull();
+    expect(body.items).toEqual([]);
+    expect(body.hint).toContain("热门");
+
+    const denied = await worker.fetch("http://gifbox.test/api/trending/refresh", { method: "POST" });
+    expect(denied.status).toBe(401);
+
+    const unconfigured = await worker.fetch("http://gifbox.test/api/trending/refresh", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(unconfigured.status).toBe(200);
+    const refreshBody = await unconfigured.json();
+    expect(refreshBody.configured).toBe(false);
+    expect(refreshBody.saved).toBe(false);
+    expect(JSON.stringify(refreshBody)).not.toContain(token);
+
+    const badDay = await worker.fetch("http://gifbox.test/api/trending?day=2026-02-31");
+    expect(badDay.status).toBe(400);
+  });
+
   it("lets visitors save only after the admin enables it", async () => {
     const opened = await worker.fetch("http://gifbox.test/api/settings", {
       method: "PATCH",

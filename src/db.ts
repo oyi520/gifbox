@@ -166,6 +166,104 @@ export async function deleteGif(db: D1Database, id: string): Promise<boolean> {
   return (result.meta.changes ?? 0) > 0;
 }
 
+export type TrendingInput = {
+  provider: string;
+  providerId: string;
+  title: string;
+  pageUrl: string;
+  gifUrl: string;
+  previewUrl: string;
+  posterUrl: string;
+  width: number;
+  height: number;
+  rating: string;
+};
+
+export type TrendingDaySummary = { day: string; count: number };
+
+export async function replaceTrendingDay(db: D1Database, day: string, hits: TrendingInput[], fetchedAt: string): Promise<void> {
+  const statements = [
+    db.prepare("DELETE FROM trending_items WHERE day = ?").bind(day),
+    db
+      .prepare(
+        "INSERT INTO trending_days (day, fetched_at, source) VALUES (?, ?, 'giphy') ON CONFLICT(day) DO UPDATE SET fetched_at = excluded.fetched_at, source = excluded.source",
+      )
+      .bind(day, fetchedAt),
+    ...hits.map((hit, index) =>
+      db
+        .prepare(
+          `INSERT INTO trending_items (
+            id, day, position, provider, provider_id, title, page_url, gif_url, preview_url, poster_url, width, height, rating
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          day,
+          index,
+          hit.provider,
+          hit.providerId,
+          hit.title,
+          hit.pageUrl || null,
+          hit.gifUrl,
+          hit.previewUrl || null,
+          hit.posterUrl || null,
+          hit.width,
+          hit.height,
+          hit.rating,
+        ),
+    ),
+  ];
+  await db.batch(statements);
+}
+
+export async function listTrendingArchive(db: D1Database): Promise<TrendingDaySummary[]> {
+  const result = await db
+    .prepare(
+      `SELECT d.day AS day, COUNT(i.id) AS count
+       FROM trending_days d
+       LEFT JOIN trending_items i ON i.day = d.day
+       GROUP BY d.day
+       HAVING COUNT(i.id) > 0
+       ORDER BY d.day DESC
+       LIMIT 30`,
+    )
+    .all<TrendingDaySummary>();
+  return result.results ?? [];
+}
+
+export async function readTrendingDay(db: D1Database, day: string): Promise<TrendingInput[]> {
+  const result = await db
+    .prepare(
+      `SELECT provider, provider_id, title, page_url, gif_url, preview_url, poster_url, width, height, rating
+       FROM trending_items WHERE day = ? ORDER BY position ASC`,
+    )
+    .bind(day)
+    .all<{
+      provider: string;
+      provider_id: string;
+      title: string;
+      page_url: string | null;
+      gif_url: string;
+      preview_url: string | null;
+      poster_url: string | null;
+      width: number | null;
+      height: number | null;
+      rating: string;
+    }>();
+  return (result.results ?? []).map((row) => ({
+    provider: row.provider,
+    providerId: row.provider_id,
+    title: row.title,
+    pageUrl: row.page_url ?? "",
+    gifUrl: row.gif_url,
+    previewUrl: row.preview_url ?? "",
+    posterUrl: row.poster_url ?? "",
+    width: row.width ?? 0,
+    height: row.height ?? 0,
+    rating: row.rating,
+  }));
+}
+
 export function isMissingTable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes("no such table");

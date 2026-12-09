@@ -19,6 +19,7 @@ import { contentTypeFor, sniffImage } from "./media";
 import { providerStatus } from "./policy";
 import { presentCategory, presentGif } from "./present";
 import { runSearch, SearchError } from "./search";
+import { isDay, readPublicTrending, refreshTrending } from "./trending";
 import {
   cleanBlurb,
   cleanDimension,
@@ -110,7 +111,7 @@ async function saveRemote(env: Env, request: Request): Promise<Response> {
       createdAt: new Date().toISOString(),
     });
   } catch (error) {
-    if (isUniqueViolation(error)) return json({ error: "duplicate", message: "这张已经在匣子里了。" }, 409);
+    if (isUniqueViolation(error)) return json({ error: "duplicate", message: "这张已经在镇上了。" }, 409);
     throw error;
   }
   const row = await getGif(env.DB, id);
@@ -233,6 +234,28 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   if (method === "GET" && path === "/api/search") {
     return searchResponse(request, env, ctx, url);
+  }
+
+  if (method === "GET" && path === "/api/trending") {
+    const requested = url.searchParams.get("day");
+    if (requested && !isDay(requested)) throw new HttpError(400, "日期格式要用 YYYY-MM-DD。");
+    return json(await readPublicTrending(env.DB, requested));
+  }
+
+  if (method === "POST" && path === "/api/trending/refresh") {
+    const denied = await requireAdmin(env, request);
+    if (denied) return denied;
+    try {
+      const result = await refreshTrending(env.DB, env.GIPHY_API_KEY);
+      return json(result, result.configured ? 200 : 200);
+    } catch (error) {
+      if (error instanceof SearchError) {
+        console.error(JSON.stringify({ message: "trending_failed", code: error.code }));
+        const message = error.code === "rate" ? "免费额度这次用完了，今日热门稍后再刷。" : "热门图库这次没有回应。";
+        return json({ error: error.code, message, configured: true, saved: false }, 502);
+      }
+      throw error;
+    }
   }
 
   if (method === "GET" && path === "/api/gifs") {
@@ -370,6 +393,18 @@ async function putCache(request: Request, response: Response): Promise<void> {
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      refreshTrending(env.DB, env.GIPHY_API_KEY).catch((error: unknown) => {
+        console.error(
+          JSON.stringify({
+            message: "trending_cron_failed",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }),
+    );
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);

@@ -1,6 +1,6 @@
-# 帧匣
+# GIF小镇
 
-一个中文 GIF 收藏站。可以搜索公开图库、在浏览器里把视频收成 GIF，再按四个分类放进自己的匣子。
+一个中文 GIF 收藏站。可以搜索公开图库、在浏览器里把视频收成 GIF，再按四个分类放进小镇。首页每天展示一批不超过 PG-13 的热门 GIF。
 
 分类是：**动漫**、**游戏**、**性质**（表情、情绪、反应，名字可以在管理页改）、**轻度色情**。轻度这一档只准备收擦边内容，例如泳装和性感造型，不收露骨画面。它默认藏着，第一次进入要在浏览器里确认满 18 岁；缩略图先是糊的，点一下才显示。
 
@@ -107,7 +107,32 @@ npx wrangler secret put KLIPY_API_KEY
 npm run deploy
 ```
 
-还没准备好的搜索 key 可以先不设置。`npm run deploy` 会先打包前端再发布。密钥只放在 `.dev.vars` 或 `wrangler secret`，不要写进 git。
+还没准备好的搜索 key 可以先不设置。`npm run deploy` 会先打包前端再发布。密钥只放在 `.dev.vars` 或 `wrangler secret`，不要写进 git。Worker 名称保持 `gifbox`，不要改，免得发布成另一个 Worker。
+
+已经在线上的站点要再跑一次远程迁移，Cron 会跟着这次 deploy 生效：
+
+```bash
+npm run db:migrate:remote
+npm run deploy
+```
+
+首次上线后如果不想等到第二天早上，用管理口令调用：
+
+```bash
+curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" https://<你的域名>/api/trending/refresh
+```
+
+也可以在管理页点「立即刷新」。
+
+## 今日热门
+
+`wrangler.toml` 里的 Cron 是 `0 0 * * *`，也就是每天 **00:00 UTC / 北京时间 08:00**。到点后 Worker 用 **一次** GIPHY trending 请求，只要 `rating=pg-13`（不超过 PG-13），丢掉更高分级和重复项，把外链和元数据写进 D1 的 `trending_days` / `trending_items`。不会写进「轻度色情」，也不转存文件。
+
+当天还没有记录时，首页显示最近一天，并说明正在回退。接口：
+
+- `GET /api/trending` 最近一天，或今天（如果已经有）
+- `GET /api/trending?day=YYYY-MM-DD` 往日归档
+- `POST /api/trending/refresh` 需要 `ADMIN_TOKEN`
 
 访客能不能收藏：默认不能。解锁管理页后可以打开「访客收藏」。打开之后，别人也能往 KV 里写 GIF，请只在你信得过的范围里开。
 
@@ -116,7 +141,7 @@ npm run deploy
 - 自己转的 GIF 最大 **8 MB**（KV 单值上限是 25 MiB，留出余量）。预览图最大 400 KB。原视频最大 **40 MB**，最长截 **10 秒**，最多 **120 帧**，宽度最多 **480**。转码在浏览器里用 canvas 和 [gifenc](https://github.com/mattdesl/gifenc) 完成，不使用 ffmpeg.wasm。
 - 浏览器解不了的编码（一部分 mov）会提示换 mp4 或 webm。
 - KV 免费档大约每天 **1000 次写**、**10 万次读**、**1 GB** 存储。每次上传是 GIF 加一张预览，算两次写。
-- GIPHY / KLIPY 的免费测试 key 大约每小时 100 次。搜索结果在边缘缓存约 60 秒。
+- GIPHY / KLIPY 的免费测试 key 大约每小时 100 次。搜索结果在边缘缓存约 60 秒。每日热门固定只打 1 次 trending，每次最多 12 张。
 - 外链 GIF 依赖对方 CDN。对方防盗链或删文件时，收藏页会裂图；本站没有把文件再存一份。
 - 年龄确认只在浏览器本地。不要把这个站当成内容审核系统。露骨内容不要往里放，管理员可以删。
 
@@ -125,4 +150,5 @@ npm run deploy
 - `src/index.ts`：Worker API
 - `src/client`：界面，构建到 `public/app.js`（不提交）
 - `migrations/0001_init.sql`：D1 表和四个默认分类
+- `migrations/0002_trending.sql`：每日热门
 - `public`：HTML、样式、安全响应头

@@ -73,8 +73,9 @@ describe("present and validate", () => {
 
 describe("routes", () => {
   it("parses the collection, category, detail, and unknown paths", () => {
-    expect(parseRoute("/")).toEqual({ name: "library", slug: "" });
-    expect(parseRoute("/c/mood/")).toEqual({ name: "library", slug: "mood" });
+    expect(parseRoute("/")).toEqual({ name: "library", slug: "", hot: "" });
+    expect(parseRoute("/c/mood/")).toEqual({ name: "library", slug: "mood", hot: "" });
+    expect(parseRoute("/hot/2026-12-09")).toEqual({ name: "library", slug: "", hot: "2026-12-09" });
     expect(parseRoute("/search")).toEqual({ name: "search" });
     expect(parseRoute("/convert")).toEqual({ name: "convert" });
     expect(parseRoute("/g/11111111-1111-4111-8111-111111111111")).toEqual({

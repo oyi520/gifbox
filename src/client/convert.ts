@@ -128,7 +128,7 @@ function render(host: ConvertHost): string {
           <label class="field">标签<input name="tags" maxlength="100" value="${esc(session.tags)}" placeholder="用逗号分开" /></label>
           <div class="choices">${choices}</div>
           ${host.canSave() ? "" : `<p class="warn">保存到本站需要管理口令。<a href="/admin" data-link>去解锁</a>。下载不受影响。</p>`}
-          <button class="btn" type="submit" ${host.canSave() ? "" : "disabled"}>保存到帧匣</button>
+          <button class="btn" type="submit" ${host.canSave() ? "" : "disabled"}>保存到小镇</button>
         </form>
       </div>`
     : `<div class="stage-empty">${session.running ? esc(session.progressText || "正在准备胶片…") : "循环会停在这格胶片里"}</div>`;
@@ -310,7 +310,7 @@ function bind(root: HTMLElement, host: ConvertHost): void {
     if (!session.resultUrl) return;
     const anchor = document.createElement("a");
     anchor.href = session.resultUrl;
-    anchor.download = fileName(session.title || "gifbox");
+    anchor.download = fileName(session.title || "gif-town");
     anchor.click();
   });
   root.querySelector("form")?.addEventListener("submit", (event) => {
@@ -463,7 +463,7 @@ async function save(root: HTMLElement, host: ConvertHost, form: HTMLFormElement)
   if (session.posterBlob) body.set("poster", session.posterBlob, "poster.jpg");
   try {
     await api("/api/gifs", host.token(), { method: "POST", body });
-    host.toast("已收入匣子");
+    host.toast("已住进小镇");
     host.onSaved();
   } catch (error) {
     host.toast(error instanceof ApiError ? error.message : "没有保存成功");

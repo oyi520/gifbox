@@ -65,7 +65,7 @@ export function cleanStoredRating(input: unknown): string {
   if (typeof input !== "string") return "";
   const value = input.trim().toLowerCase();
   if (!STORED_RATINGS.has(value)) {
-    throw new HttpError(400, "这个分级不能收进匣子");
+    throw new HttpError(400, "这个分级不能收进小镇");
   }
   return value;
 }
